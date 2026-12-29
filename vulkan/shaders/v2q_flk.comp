@@ -42,7 +42,7 @@ bool predict(Cell cl, int i, int j, vec2 d, out vec3 v) {   // value, d/dx, d/dy
 #if S == 2 && defined(TEXZ)
   ivec2 p; vec2 f;
   if (!meanAt(warp(cl, vec2(j, i) + 0.5) + 2.0 * d, p, f)) return false;
-  v = bilGrad(tapsAt(c, p), f) * vec3(1.0, 2.0, 2.0);
+  v = meanGrad(c, p, f) * vec3(1.0, 2.0, 2.0);
 #elif S == 2 && defined(HF)   // forward()'s box form and its slope: +-1 on the trapezoid's flanks
   ivec2 b; mediump vec4 kx, ky;
   vec2 q = warp(cl, vec2(j, i) + 0.5) + 2.0 * d;

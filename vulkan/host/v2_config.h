@@ -13,6 +13,9 @@ struct ScaleConfig {
   std::vector<float> cons;
   // LKRV2_CONSM (1X) "limit,cr,wide": its window-mean test
   float mean_limit = 0, mean_cr = 0.3f, mean_wide = 1.0f;
+  // LKRV2_BLUR: 2x camera model = cubic B-spline of the image blurred by [side, 1 - 2 side, side] (CameraModel::Wide); < 0 (off,
+  // the default) = the mean of four bilinear reads. 0.08 (2026-12-28, Mac): finest detail +3 .. +12 %, noise +2 .. +15 %, merge ~29 % slower
+  float blur = -1;
   // LKRV2_REFPULL (1X) "strength,frames": pull to the reference's demosaic where frames were rejected, ends at `frames` left (nodes/image_step)
   float pull = 0, pull_frames = 4;
   // LKRV2_FINEPAT (1X) "tolerance,lo,hi": patterns as fine as the raw pixels (nodes/fine_pattern), 0 = off

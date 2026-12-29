@@ -27,6 +27,16 @@ layout(push_constant) uniform GatherParams {   // same block in the C++ host: v2
 #include "v2q_common.glsl"
 #define MARG 0.1
 #define EMAX 2.5
+#ifdef WIDE   // the cubic B-spline of v2q_fwd.glsl WIDE (x 2, as the trapezoid's sum), half a pixel wider; v2q_wide.comp follows
+#define GROW 0.5
+mediump vec4 TAP(mediump vec4 d) {
+  mediump vec4 a = max(2.0 - abs(d), 0.0), b = max(1.0 - abs(d), 0.0);
+  return (a * a * a - 4.0 * b * b * b) * (1.0 / 3.0);
+}
+#else
+#define GROW 0.0
+#define TAP(d) clamp(1.5 - abs(d), 0.0, 1.0)
+#endif
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 2) readonly buffer RB { LR4 R[]; };
 layout(std430, binding = 3) writeonly buffer GO { HR4 gout[]; };
@@ -81,7 +91,7 @@ void main() {
       vec2 gc = u * float(S), w2 = (head & 1u) == 0u ? u : clamp(u, cl.org - 4.0, cl.org + 4.0);
       vec2 jcx = cl.cx + cl.cxy * (w2.y - cl.org.y), jcy = cl.cy + cl.cxy * (w2.x - cl.org.x), ax = abs(jcx), ay = abs(jcy);
       float det = jcx.x * jcy.y - jcy.x * jcx.y;
-      vec2 e = min(vec2(2.5 * ay.y + (0.5 + 0.5 * float(ROWS)) * ay.x, (0.5 + 0.5 * float(ROWS)) * ax.x + 2.5 * ax.y) / max(det, 0.25), vec2(EMAX + 1.0, EMAX + 0.5 * float(ROWS - 2))) + MARG;
+      vec2 e = min(vec2((2.5 + GROW) * ay.y + (0.5 + GROW + 0.5 * float(ROWS)) * ay.x, (0.5 + GROW + 0.5 * float(ROWS)) * ax.x + (2.5 + GROW) * ax.y) / max(det, 0.25), vec2(EMAX + 1.0, EMAX + 0.5 * float(ROWS - 2)) + GROW) + MARG;
       if ((head & 1u) != 0u && (det < 0.5 || any(greaterThan(abs(cl.cxy), vec2(0.02))))) e = vec2(64.0);   // folded: all of the cell
       ivec2 lo = max(ivec2(ceil(clamp(gc - 0.5 - e, -1e4, 1e4))), cmin), hi = min(ivec2(floor(clamp(gc - 0.5 + e, -1e4, 1e4))), cmax);
       if (hi.x < lo.x || hi.y < lo.y) continue;
@@ -98,13 +108,13 @@ void main() {
           mediump vec2 sp = jx + jy, sm = jx - jy;
           mediump vec4 cx = d.x + vec4(-sp.x, sm.x, -sm.x, sp.x), cy = d.y + vec4(-sp.y, sm.y, -sm.y, sp.y);
 #ifdef TALL
-          mediump vec4 y0 = clamp(1.5 - abs(cy + 1.5), 0.0, 1.0), y1 = clamp(1.5 - abs(cy + 0.5), 0.0, 1.0);
-          mediump vec4 y2 = clamp(1.5 - abs(cy - 0.5), 0.0, 1.0), y3 = clamp(1.5 - abs(cy - 1.5), 0.0, 1.0);
+          mediump vec4 y0 = TAP(cy + 1.5), y1 = TAP(cy + 0.5);
+          mediump vec4 y2 = TAP(cy - 0.5), y3 = TAP(cy - 1.5);
 #else
-          mediump vec4 y0 = clamp(1.5 - abs(cy + 0.5), 0.0, 1.0), y1 = clamp(1.5 - abs(cy - 0.5), 0.0, 1.0);
+          mediump vec4 y0 = TAP(cy + 0.5), y1 = TAP(cy - 0.5);
 #endif
-          mediump vec4 x0 = clamp(1.5 - abs(cx + 1.5), 0.0, 1.0), x1 = clamp(1.5 - abs(cx + 0.5), 0.0, 1.0);
-          mediump vec4 x2 = clamp(1.5 - abs(cx - 0.5), 0.0, 1.0), x3 = clamp(1.5 - abs(cx - 1.5), 0.0, 1.0);
+          mediump vec4 x0 = TAP(cx + 1.5), x1 = TAP(cx + 0.5);
+          mediump vec4 x2 = TAP(cx - 0.5), x3 = TAP(cx - 1.5);
           mediump vec4 r0 = rq * y0, r1 = rq * y1;
           a0 += r0 * x0; a1 += r0 * x1; a2 += r1 * x0; a3 += r1 * x1;
           b0 += r0 * x2; b1 += r0 * x3; b2 += r1 * x2; b3 += r1 * x3;

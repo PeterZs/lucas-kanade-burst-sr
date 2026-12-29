@@ -15,8 +15,7 @@ bool MotionStep::Run(TileState& t) {
   auto j = t.Params<JacParams>();
   j.groups = groups_;
   const bool means = camera_.MeanForm() && camera_.Textured();
-  if (means && !sums_means_) sums_means_ = std::make_unique<Pass>(t, name, "jact", 6, 48, 0, 1u << 2);
-  (means ? *sums_means_ : sums_)({&t.cells, &t.gain, means ? &camera_.ImageTex(t.image) : &t.image, &t.raw, &t.weight, &partial_}, j, (t.w + 15) / 16, (t.h + 511) / 512, t.K);
+  (means ? camera_.Reader(sums_means_, sums_wide_, name, "jact", "jactw", 6, 1u << 2) : sums_)({&t.cells, &t.gain, means ? &camera_.ImageTex(t.image) : &t.image, &t.raw, &t.weight, &partial_}, j, (t.w + 15) / 16, (t.h + 511) / 512, t.K);
   if (!t.gpu.submit()) return false;
   float* p = motion_.affine.as<float>();
   for (int k = 0; k < t.K; ++k) {

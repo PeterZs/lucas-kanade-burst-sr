@@ -35,7 +35,7 @@ add_library(tinydng STATIC ${TINYDNG_C})
 set_target_properties(tinydng PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(tinydng PUBLIC "${V2_DIR}/deps/tinydng")
 target_compile_definitions(tinydng PRIVATE TINYDNG_NO_ZIP TINYDNG_NO_BASELINE_JPEG TINYDNG_NO_PSD TINYDNG_DISABLE_THREADS)
-set(LITE_SRC lkrl_gpu lkrl_host lkrl_mhc lkrl_image lkrl_finish lkrl_full lkrl_lfc lkrl_blocksearch lkrl_patchseed lkrl_gpulk lkrl_phase)
+set(LITE_SRC lkrl_gpu lkrl_host lkrl_mhc lkrl_image lkrl_finish lkrl_full lkrl_bracket lkrl_lfc lkrl_blocksearch lkrl_patchseed lkrl_gpulk lkrl_phase)
 list(TRANSFORM LITE_SRC PREPEND "${LITE}/")
 list(TRANSFORM LITE_SRC APPEND ".cpp")
 add_executable(lkrv2_run cli/lkrv2_run.cpp ${LITE_SRC} srp/srp_dng.cpp srp/srp_context.cpp

@@ -43,6 +43,7 @@ ScaleConfig ReadScale(int s) {
   ScaleConfig c;
   if (const char* e = Opt("LKRV2_CONS", s)) c.cons = FloatList(e);
   if (const char* e = Opt("LKRV2_CONSM", s)) std::sscanf(e, "%f,%f,%f", &c.mean_limit, &c.mean_cr, &c.mean_wide);
+  if (const char* e = Opt("LKRV2_BLUR", s)) c.blur = e[0] == 'o' ? -1.0f : float(std::atof(e));
   if (const char* e = Opt("LKRV2_REFPULL", s)) std::sscanf(e, "%f,%f", &c.pull, &c.pull_frames);
   if (const char* e = Opt("LKRV2_FINEPAT", s)) std::sscanf(e, "%f,%f,%f", &c.fine_tolerance, &c.fine_lo, &c.fine_hi);
   if (const char* e = Opt("LKRV2_ANCHOR", s)) {

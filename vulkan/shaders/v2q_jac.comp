@@ -55,7 +55,7 @@ void main() {
     // One lane per 4 x 2 samples (6 loads per 8 samples instead of 32) was tried: slower on Mali-G615, it spills.
     ivec2 p; vec2 fr;
     if (!meanAt(warp(cl, vec2(j, i) + 0.5), p, fr)) continue;
-    vec3 vm = bilGrad(tapsAt(dataChannel(i, j), p), fr);
+    vec3 vm = meanGrad(dataChannel(i, j), p, fr);
     vec2 uc = vec2(j, i) + 0.5;
     float J[6] = float[6](vm.y * uc.x, vm.y * uc.y, vm.y, vm.z * uc.x, vm.z * uc.y, vm.z), f = vm.x, g = gk, gs = gk * float(S);
 #else

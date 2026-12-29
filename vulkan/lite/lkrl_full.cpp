@@ -354,7 +354,7 @@ int AutoTileSize(int w, int h, int s, int overlap, int align) {
 static std::atomic<ImageFinishHook> g_image_finish_hook{nullptr};
 void SetImageFinishHook(ImageFinishHook hook) { g_image_finish_hook.store(hook); }
 
-bool MergeFull(Gpu* gpu, const std::vector<RawFrame>& frames_in, int W, int H, const int cfa[4],
+bool MergeFrames(Gpu* gpu, const std::vector<RawFrame>& frames_in, int W, int H, const int cfa[4],
                const float black[4], float white, const std::array<float, 3>& wb, const FullParams& prm,
                const PriorFactory& make_prior, std::vector<float>* rgb_out, int* out_w, int* out_h,
                FullStats* st, std::string* err) {

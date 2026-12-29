@@ -34,6 +34,10 @@ foreach(v
     "gather1|v2q_gather1|PLAIN|1|half" "gather1d|v2q_gather1|DUAL|1|half"
     "gatherv|v2q_gatherv|PLAIN|1,2|half" "gatherv2|v2q_gatherv|DUAL|1,2|half" "gatherw|v2q_gatherw|PLAIN|1,2|half" "gatherwt|v2q_gatherw|TALL|2|half" "gatherw2|v2q_gatherw|DUAL|1,2|half"
     "pos|v2q_pos|PLAIN|1,2|-" "posq|v2q_pos|QUADPOS|1,2|-"
+    # 2x camera model with an even blur (LKRV2_BLUR); + = a second define
+    "toimgw|v2q_toimg|WIDE|2|-" "wide|v2q_wide|PLAIN|2|half" "datav0tw|v2q_datav|VAR=10+WIDE|2|half" "datav3tw|v2q_datav|VAR=13+WIDE|2|half" "datav4tw|v2q_datav|VAR=14+WIDE|2|half"
+    "jactw|v2q_jac|TEXZ+WIDE|2|half" "flktw|v2q_flk|TEXZ+WIDE|2|half" "data2tw|v2q_data|VAR=12+WIDE|2|half"
+    "gatherww|v2q_gatherw|WIDE|2|half" "gatherwtw|v2q_gatherw|TALL+WIDE|2|half" "gatherw2w|v2q_gatherw|DUAL+WIDE|2|half"
     # motion
     "jac|v2q_jac|PLAIN|1,2|half" "flk|v2q_flk|PLAIN|1,2|half" "jact|v2q_jac|TEXZ|2|half" "flkt|v2q_flk|TEXZ|2|half" "data2t|v2q_data|VAR=12|2|half"
     # frame weights
@@ -53,6 +57,7 @@ foreach(v
   list(GET _v 0 _n)
   list(GET _v 1 _src)
   list(GET _v 2 _def)
+  string(REPLACE "+" ";-D" _def "${_def}")
   list(GET _v 3 _scales)
   list(GET _v 4 _half)
   string(REPLACE "," ";" _scales "${_scales}")

@@ -1,0 +1,37 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_control_flow_attributes : require
+// SPDX-FileCopyrightText: 2026 RawLens contributors
+// SPDX-License-Identifier: Apache-2.0
+// The small blur of the 2x camera model (LKRV2_BLUR, v2q_fwd.glsl WIDE) on a gathered sum: [side, 1 - 2 side, side] along x and y. The
+// image is blurred the same way before it is sampled (v2q_toimg.comp), with repeated borders: that matrix is symmetric, so this pass is
+// its exact transpose. One thread per 2 x 2 px (one quad of each colour).
+layout(push_constant) uniform WideParams {   // same block in the C++ host: v2_params.h, generated from here (params.cmake)
+  int h;   // tile, sensor px
+  int w;
+  int K;   // frames
+  int mode;   // MODE_* bits
+  float side;   // weight of each neighbour
+} pc;
+#include "v2q_common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 2) readonly buffer IB { HR4 a[]; };
+layout(std430, binding = 3) writeonly buffer OB { HR4 o[]; };
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), n = ivec2(WW >> 1, HH >> 1);
+  if (p.x >= n.x || p.y >= n.y) return;
+  int i = p.y * n.x + p.x, P = n.x * n.y;
+  bool l = p.x > 0, r = p.x + 1 < n.x, u = p.y > 0, d = p.y + 1 < n.y;
+  const float s = pc.side, m = 1.0 - 2.0 * s;
+  [[unroll]] for (int c = 0; c < 3; ++c, i += P) {
+    vec4 q[3];   // rows of quads above, here, below: blurred along x
+    [[unroll]] for (int t = 0; t < 3; ++t) {
+      int e = i + (t == 0 ? (u ? -n.x : 0) : t == 2 ? (d ? n.x : 0) : 0);
+      vec4 v = vec4(a[e]);
+      vec2 lf = l ? vec4(a[e - 1]).yw : v.xz, rt = r ? vec4(a[e + 1]).xz : v.yw;
+      q[t] = m * v + s * (vec4(lf.x, v.x, lf.y, v.z) + vec4(v.y, rt.x, v.w, rt.y));
+    }
+    vec2 up = u ? q[0].zw : q[1].xy, dn = d ? q[2].xy : q[1].zw;
+    o[i] = HR4(m * q[1] + s * (vec4(up, q[1].xy) + vec4(q[1].zw, dn)));
+  }
+}

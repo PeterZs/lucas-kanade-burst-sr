@@ -35,23 +35,33 @@ bool ClipFloorNode::Run(TileState& t) {
         }
       // Undershoot floor (2026-12-20, same burst): beside a clipped highlight the censored solve rang to ~0 (black
       // pixels desktop LK-R does not have); there no channel drops below its darkest same-colour reference sample
-      // in the 3 x 3 LR neighbourhood (a noisy sample's minimum: a floor below the truth, so detail is not raised)
-      if (near)
+      // in the 3 x 3 LR neighbourhood (a noisy sample's minimum: a floor below the truth, so detail is not raised).
+      // One white-balanced floor for all three (2026-12-28): red and blue have 1 - 4 samples there. Beside a thin twig the only blue one
+      // can lie on the bright sky, and the twig became a string of red, blue and green dots.
+      if (near) {
+        float dark = 1e30f;
+        for (int ch = 0; ch < 3; ++ch) if (n[ch] > 0.0f) dark = std::min(dark, mn[ch] * prm.wb[size_t(ch)]);
         for (int ch = 0; ch < 3; ++ch) {
           float& v = zo[ch * HWp + size_t(Y) * W + X];
-          if (n[ch] > 0.0f && v < mn[ch]) { v = mn[ch]; ++lifted; }
+          if (v < dark / prm.wb[size_t(ch)]) { v = dark / prm.wb[size_t(ch)]; ++lifted; }
         }
+      }
       // Hue cap (2026-12-20, user: green / black pixels and 2 x 2 blocks at small speculars, IMG_20260917_141353_404):
       // green clips first, so only green was lifted (to clip on the highlight's rim, clip x 1/4 on its dark neighbours)
       // while red / blue kept their solved values. A lifted channel now stops at the white-balanced level of the
       // channels with no clipped sample nearby (their solve is real data); all channels clipped (skies) = no cap.
-      float neutral = -1.0f;
+      // At least to the darker of those channels (2026-12-28): in a small gap between twigs only some of the green samples clip, their
+      // share left green too low there and the gap magenta.
+      float neutral = -1.0f, darker = 1e30f;
       for (int k = 0; k < 3; ++k)
-        if (c[k] <= 0.0f) neutral = std::max(neutral, zo[k * HWp + size_t(Y) * W + X] * prm.wb[size_t(k)]);
+        if (c[k] <= 0.0f) {
+          const float v = zo[k * HWp + size_t(Y) * W + X] * prm.wb[size_t(k)];
+          neutral = std::max(neutral, v); darker = std::min(darker, v);
+        }
       for (int ch = 0; ch < 3; ++ch) {
         if (c[ch] <= 0.0f) continue;
         float lb = t.clip_level * c[ch] / n[ch];
-        if (neutral >= 0.0f) lb = std::min(lb, neutral / prm.wb[size_t(ch)]);
+        if (neutral >= 0.0f) lb = std::max(std::min(lb, neutral / prm.wb[size_t(ch)]), std::min(t.clip_level, darker / prm.wb[size_t(ch)]));
         float& v = zo[ch * HWp + size_t(Y) * W + X];
         if (v < lb) { v = lb; ++lifted; }
       }

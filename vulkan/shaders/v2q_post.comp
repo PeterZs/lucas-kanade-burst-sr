@@ -604,13 +604,14 @@ void main() {
         if (max(abs(x), abs(y)) <= 1) { int s = siteOf(a); n[s] += 1.0; cl[s] += full ? 1.0 : 0.0; }
       }
       if (near) {
-        v = max(v, mn);
-        float neutral = -1.0;
-        for (int k = 0; k < 3; ++k) if (cl[k] <= 0.0) neutral = max(neutral, v[k] * wb[k]);
+        vec3 dark = mn * wb;
+        v = max(v, min(dark.x, min(dark.y, dark.z)) / wb);
+        float neutral = -1.0, darker = 1e30;
+        for (int k = 0; k < 3; ++k) if (cl[k] <= 0.0) { neutral = max(neutral, v[k] * wb[k]); darker = min(darker, v[k] * wb[k]); }
         for (int k = 0; k < 3; ++k) {
           if (cl[k] <= 0.0) continue;
           float lb = pc.clip_level * cl[k] / n[k];
-          if (neutral >= 0.0) lb = min(lb, neutral / wb[k]);
+          if (neutral >= 0.0) lb = max(min(lb, neutral / wb[k]), min(pc.clip_level, darker / wb[k]));
           v[k] = max(v[k], lb);
         }
       }

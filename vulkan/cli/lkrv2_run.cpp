@@ -16,6 +16,9 @@
 #include "lkrl_full.h"
 #include "lkrl_pack.h"
 #include "lkrl_tuning.h"
+#ifdef LKRL_HLNET
+#include "highlight_net.h"
+#endif
 #ifndef LKRV2_APACHE   // the Apache-only v2 build (tools/merge/lkr-v2 lkrv2_apache) has no Lite UNet / learned rejection
 #include "lkrl_unet.h"
 #endif
@@ -376,6 +379,22 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "model-error dimensions/values do not match requested reference region\n");return 2;
     }
   }
+#ifdef LKRL_HLNET   // LKRL_HL=0: without the app's highlight network
+  std::shared_ptr<const rawlens::highlight::Net> hl;
+  if (!(std::getenv("LKRL_HL") && std::getenv("LKRL_HL")[0] == '0')) {
+    std::vector<uint8_t> v;
+    if (FILE* f = std::fopen(LKRL_HLNET, "rb")) { std::fseek(f, 0, SEEK_END); v.resize(size_t(std::ftell(f))); std::rewind(f); if (std::fread(v.data(), 1, v.size(), f) != v.size()) v.clear(); std::fclose(f); }
+    hl = rawlens::highlight::load(v.data(), v.size());
+    if (hl && !prm.exposure.empty()) {
+      prm.solve.highlight_desat = prm.solve.highlight_recovery = false;
+      prm.rebuild_highlights = [&](float* p, int w, int h, float clip) {
+        const auto r = rawlens::highlight::recoverRgb(*hl, p, w, h, wb.data(), clip, 6);
+        std::printf("highlight network at %.2f: %s, white %.2f, %.0f ms\n", clip, r.changed ? "rebuilt" : "nothing", r.white, r.msStats + r.msNet + r.msApply);
+        return true;
+      };
+    }
+  }
+#endif
   std::vector<float> rgb;
   int ow = 0, oh = 0;
   lkrl::FullStats st;
@@ -420,7 +439,12 @@ int main(int argc, char** argv) {
     f.payload = reinterpret_cast<const uint8_t*>(be); f.payload_size = 8; fields.push_back(f);
     std::printf("HDR white %.3f (BaselineExposure %+.2f EV)\n", hw, std::log2(double(hw)));
   }
-  srp::DngWriteLinearRgb16(outp.c_str(), ow, oh, rgb.data(), fields.data(), fields.size(), &color, &err);
+  // An exposure bracket reaches far above white: 32-bit float, as the app saves it. 16 bits would leave its dark parts a few steps.
+  const auto write = !prm.exposure.empty() && hw > 1.0f ? srp::DngWriteLinearRgbFloat : srp::DngWriteLinearRgb16;
+  if (write(outp.c_str(), ow, oh, rgb.data(), fields.data(), fields.size(), &color, &err) != srp::DngStatus::kOk) {
+    std::fprintf(stderr, "%s\n", err.c_str());
+    return 1;
+  }
   FILE* f = std::fopen((outp + ".f32").c_str(), "wb");
   std::fwrite(rgb.data(), 4, rgb.size(), f);
   std::fclose(f);

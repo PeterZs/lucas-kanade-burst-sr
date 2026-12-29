@@ -28,12 +28,12 @@ bool FrameCheck::Run(TileState& t) {
         slim_check_ = std::make_unique<Pass>(t, name, "conss", 9, sizeof(FrameCheckParams));
       }
       if (camera_.Textured()) {
-        if (!datav4t_) datav4t_ = std::make_unique<Pass>(t, name, "datav4t", 9, 48, 0, 1u << 2 | 1u << 5);
-        camera_.PerSampleBlock(*datav4t_, {&t.cells, &t.gain, &camera_.ImageTex(t.image), &t.raw, &t.weight, &camera_.ReferenceTex(reference_.image), &reference_.residual, &t.predicted, &t.residual}, q);
+        const Pass& read = camera_.Reader(datav4t_, datav4tw_, name, "datav4t", "datav4tw", 9, 1u << 2 | 1u << 5);
+        camera_.PerSampleBlock(read, {&t.cells, &t.gain, &camera_.ImageTex(t.image), &t.raw, &t.weight, &camera_.ReferenceTex(reference_.image), &reference_.residual, &t.predicted, &t.residual}, q);
       } else camera_.PerSampleBlock(*slim_data_, b, q);
     } else if (camera_.Textured()) {
-      if (!datav3t_) datav3t_ = std::make_unique<Pass>(t, name, "datav3t", 9, 48, 0, 1u << 2 | 1u << 5);
-      camera_.PerSampleBlock(*datav3t_, {&t.cells, &t.gain, &camera_.ImageTex(t.image), &t.raw, &t.weight, &camera_.ReferenceTex(reference_.image), &reference_.residual, &t.predicted, &t.residual}, q);
+      const Pass& read = camera_.Reader(datav3t_, datav3tw_, name, "datav3t", "datav3tw", 9, 1u << 2 | 1u << 5);
+      camera_.PerSampleBlock(read, {&t.cells, &t.gain, &camera_.ImageTex(t.image), &t.raw, &t.weight, &camera_.ReferenceTex(reference_.image), &reference_.residual, &t.predicted, &t.residual}, q);
     } else if (camera_.BlockForm()) camera_.PerSampleBlock(datav3_, b, q);
     else camera_.PerSample(data3_, b, q);
     reference_.residual_version = motion_.version;

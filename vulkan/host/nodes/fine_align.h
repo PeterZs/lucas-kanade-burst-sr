@@ -18,7 +18,8 @@ class FineAlign : public Node {
  private:
   CameraModel& camera_;
   MotionField& motion_;
-  Pass fit_;
+  std::unique_ptr<Pass> fit_;         // none where the driver crashes on the shader (Gpu::fineAlignUnsafe): the node is off
+  std::unique_ptr<Pass> fit_wide_;    // CameraModel::Wide
   std::unique_ptr<Pass> fit_means_;   // CameraModel::MeanForm
   GpuBuffer offset_, misfit_;
 };

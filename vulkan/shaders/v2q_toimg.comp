@@ -8,20 +8,42 @@
 // 2x (2026-12-24): the texel is the mean of the 2 x 2 pixels from it to the right and down. An LR sample is the mean of four bilinear reads
 // +-1/2 px round its centre, which is one bilinear read of these means: 1 gather per sample instead of 4 loads. The last row and column
 // are never read.
+// WIDE (LKRV2_BLUR): the image blurred by [side, 1 - 2 side, side] along x and y instead, borders repeated (v2q_wide.comp).
 layout(push_constant) uniform ToImageParams {   // same block in the C++ host: v2_params.h, generated from here (params.cmake)
   int h;   // tile, sensor px
   int w;
   int K;   // frames
   int mode;   // MODE_* bits
   int pitch;   // vec4 per row of the texture
+  float side;   // WIDE: weight of each neighbour
 } pc;
 #include "v2q_common.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(std430, binding = 2) readonly buffer ZB { vec4 z[]; };
 layout(std430, binding = 3) writeonly buffer TB { vec4 tex[]; };
+#ifdef WIDE
+vec4 rowAt(int c, int Y, int X) {   // 4 px from X on in row Y, blurred along x
+  int W2 = WW >> 1, y = clamp(Y, 0, HH - 1), n = (c * (HH >> 1) + (y >> 1)) * W2 + (X >> 1);
+  bool lo = (y & 1) != 0;
+  vec4 a = z[n], b = z[n + 1], v = lo ? vec4(a.zw, b.zw) : vec4(a.xy, b.xy);
+  float l = v.x, r = v.w;
+  if (X > 0) { vec4 e = z[n - 1]; l = lo ? e.w : e.y; }
+  if (X + 4 < WW) { vec4 e = z[n + 2]; r = lo ? e.z : e.x; }
+  return (1.0 - 2.0 * pc.side) * v + pc.side * (vec4(l, v.xyz) + vec4(v.yzw, r));
+}
+#endif
 void main() {
   ivec2 p = ivec2(4, 2) * ivec2(gl_GlobalInvocationID.xy);
   if (p.x >= WW || p.y >= HH) return;
+#ifdef WIDE
+  [[unroll]] for (int c = 0; c < 3; ++c) {
+    int o = (c * HH + p.y) * pc.pitch + (p.x >> 2);
+    vec4 r0 = rowAt(c, p.y - 1, p.x), r1 = rowAt(c, p.y, p.x), r2 = rowAt(c, p.y + 1, p.x), r3 = rowAt(c, p.y + 2, p.x);
+    tex[o] = (1.0 - 2.0 * pc.side) * r1 + pc.side * (r0 + r2);
+    tex[o + pc.pitch] = (1.0 - 2.0 * pc.side) * r2 + pc.side * (r1 + r3);
+  }
+  return;
+#endif
   int W2 = WW >> 1, n = (p.y >> 1) * W2 + (p.x >> 1), P = W2 * (HH >> 1), o = p.y * pc.pitch + (p.x >> 2);
 #if S == 2
   int r = p.x + 4 < WW ? 2 : 1, dn = p.y + 2 < HH ? W2 : 0;

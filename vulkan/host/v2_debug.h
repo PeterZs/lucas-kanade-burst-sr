@@ -15,5 +15,5 @@ void DumpTile(const TileState& t, int moved);                          // LKRV2_
 void LogReferenceCheck(const TileState& t, const ReferenceCheck& c);   // LKRV2_GATE_LOG
 void LogResidual(const TileState& t);                                  // LKRV2_RES_LOG: squared residual over the predicted noise, all frames
 // LKRV2_ADJ_TEST: coverage on the GPU against an exact scatter of the same weights on the CPU. Submits and begins again.
-bool AdjointTest(TileState& t, const MotionField& motion);
+bool AdjointTest(TileState& t, const MotionField& motion, bool wide);
 }  // namespace lkrv2

@@ -6,10 +6,12 @@
 
 namespace lkrv2 {
 FineAlign::FineAlign(TileState& t, CameraModel& camera, MotionField& motion)
-    : Node("fine_align"), camera_(camera), motion_(motion), fit_(t, name, "flk", 6) {}
+    : Node("fine_align"), camera_(camera), motion_(motion) {
+  if (!t.gpu.fineAlignUnsafe()) fit_ = std::make_unique<Pass>(t, name, "flk", 6);
+}
 
 bool FineAlign::On(const TileState& t) const {
-  return t.opt.fine_align && (t.s == 2 || t.hdr || t.cfg.fine_align_set || !t.consistency) && !t.paper && (!t.hdr || (t.cfg.bracket_parts & 4));
+  return fit_ && t.opt.fine_align && (t.s == 2 || t.hdr || t.cfg.fine_align_set || !t.consistency) && !t.paper && (!t.hdr || (t.cfg.bracket_parts & 4));
 }
 
 bool FineAlign::Run(TileState& t) {
@@ -21,8 +23,7 @@ bool FineAlign::Run(TileState& t) {
   auto p = t.Params<FineAlignParams>();
   p.clip = t.hdr ? 1.0f : t.prm->clip; p.noise_scale = 2.0f; p.noise_a = t.noise_a; p.noise_b = t.noise_b; p.k0 = t.k0;
   const bool means = camera_.MeanForm() && camera_.Textured();
-  if (means && !fit_means_) fit_means_ = std::make_unique<Pass>(t, name, "flkt", 6, 48, 0, 1u << 2);
-  const Pass& fit = means ? *fit_means_ : fit_;
+  const Pass& fit = means ? camera_.Reader(fit_means_, fit_wide_, name, "flkt", "flktw", 6, 1u << 2) : *fit_;
   const lkrl::Buffer& image = means ? camera_.StartTex(t) : t.image;
   p.mode |= kModeMisfit;
   fit({&t.cells, &t.gain, &image, &t.raw, &offset_, &misfit_}, p, (nx + 15) / 16, t.K, (ny + 3) / 4);

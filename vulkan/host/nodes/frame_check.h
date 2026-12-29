@@ -27,6 +27,7 @@ class FrameCheck : public Node {
   std::unique_ptr<Pass> slim_data_, slim_check_;   // the same without `predicted` and with the weights made in the check
   // datav3 and datav4 (slim) on images (CameraModel::Textured). Two passes: tiles with a fine pattern need `predicted`, which datav4t
   // leaves out, and one worker solves both kinds of tile.
+  std::unique_ptr<Pass> datav3tw_, datav4tw_;   // CameraModel::Wide
   std::unique_ptr<Pass> datav3t_, datav4t_;
   int round_ = 0;
 };

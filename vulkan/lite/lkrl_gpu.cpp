@@ -7,8 +7,11 @@
 #include <cstdlib>
 #include <chrono>
 #include <cstring>
+#include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "srp_context.h"
@@ -69,7 +72,55 @@ void Gpu::SetPipelineCacheFile(const std::string& path) {
   }
 }
 
+namespace {
+std::mutex g_step_mu;
+std::string g_step_file;
+int g_step_count = 0;
+
+void NoteStep(const char* what, uint32_t hash, size_t bytes) {
+  std::lock_guard<std::mutex> l(g_step_mu);
+  if (g_step_file.empty()) return;
+  if (FILE* f = std::fopen(g_step_file.c_str(), "wb")) {   // closed before the driver is called, so a crash there keeps it
+    std::fprintf(f, "%s %d hash %08x bytes %zu\n", what, ++g_step_count, hash, bytes);
+    std::fclose(f);
+  }
+}
+// Waits for a fence without trusting the driver to come back: on the Zenfone 9 (Adreno 730, driver 0615) vkWaitForFences ignored its own
+// time limit after a GPU reset, so a hung merge never ended (2026-12-27). A thread of its own asks for the state and is left behind if even
+// that blocks. The thread touches only what it holds itself.
+VkResult WatchFence(VkDevice dev, VkFence fence, double limit_ms) {
+  struct Watch { std::mutex mu; std::condition_variable cv; VkResult result = VK_NOT_READY; std::atomic<bool> stop{false}; };
+  auto w = std::make_shared<Watch>();
+  std::thread([w, dev, fence] {
+    VkResult r = VK_NOT_READY;
+    while (r == VK_NOT_READY && !w->stop) {
+      r = vkGetFenceStatus(dev, fence);
+      if (r == VK_NOT_READY) std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    { std::lock_guard<std::mutex> l(w->mu); w->result = r; }
+    w->cv.notify_one();
+  }).detach();
+  std::unique_lock<std::mutex> l(w->mu);
+  w->cv.wait_for(l, std::chrono::duration<double, std::milli>(limit_ms), [&] { return w->result != VK_NOT_READY; });
+  w->stop = true;
+  return w->result == VK_NOT_READY ? VK_TIMEOUT : w->result;
+}
+uint32_t CodeHash(const uint32_t* code, size_t bytes) {   // FNV-1a over the words
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < bytes / 4; ++i) h = (h ^ code[i]) * 16777619u;
+  return h;
+}
+}  // namespace
+
+void Gpu::SetStepFile(const std::string& path) {
+  std::lock_guard<std::mutex> l(g_step_mu);
+  if (path.empty() && !g_step_file.empty()) std::remove(g_step_file.c_str());
+  g_step_file = path;
+  g_step_count = 0;
+}
+
 Gpu::Gpu() {
+  NoteStep("device", 0, 0);
   if (srp::Create(&ctx_) != srp::Status::kOk) {
     ctx_ = nullptr;
     return;
@@ -86,7 +137,20 @@ Gpu::Gpu() {
     VkPhysicalDeviceProperties pr;
     vkGetPhysicalDeviceProperties(phys_, &pr);
     vendor_ = pr.vendorID; driver_ = pr.driverVersion;
+    const char* flk = std::getenv("LKRL_NO_FLK");   // "1": as on such a phone, for tests
+    fine_align_unsafe_ = std::strstr(pr.deviceName, "Mali-G1-") || (flk && *flk == '1');
     vk_net_unsafe_ = (pr.vendorID == 0x5143 && VK_VERSION_MINOR(pr.driverVersion) < 700) || VulkanNetHangRecorded(vendor_, driver_);
+    // Half floats in buffers come out wrong on Qualcomm drivers before 0700: LK-R v2 with far too little green, different at every run
+    // (Adreno 730, driver 0615 of 07/2022 and 01/2023; Galaxy S22 Ultra, Z Fold4, Tab S8 Ultra, 2026-12-27). Full floats are right there
+    // and not slower.
+    const char* no_half = std::getenv("LKRL_NO_HALF");   // "1": as on such a phone, for tests; "0": never
+    if (no_half ? *no_half == '1' : pr.vendorID == 0x5143 && VK_VERSION_MINOR(pr.driverVersion) < 700) storage16_ = false;
+    // The same drivers reset the GPU when one submission runs too long: short ones, and a single dispatch each after a hang.
+    const char* cut = std::getenv("LKRL_CUT");   // dispatches in the first submission, 0 = never cut; for tests
+    cut_ = cut ? std::atoi(cut) : HangCount() > 0 ? 1 : vk_net_unsafe_ ? 4 : 0;
+    cut_max_ = !cut && HangCount() > 0 ? 1 : 64;
+    const char* watch = std::getenv("LKRL_WATCH");
+    watch_ = watch ? *watch == '1' : cut_ > 0;
   }
 
   VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -484,6 +548,9 @@ Pipeline Gpu::pipeline(const uint32_t* spv, size_t spv_bytes, uint32_t nbind, ui
   p.push = push_bytes;
   p.sampled = sampled;
   p.stored = stored;
+  p.code_hash = CodeHash(spv, spv_bytes);
+  p.code_bytes = uint32_t(spv_bytes);
+  NoteStep("module", p.code_hash, p.code_bytes);
   VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
   mi.codeSize = spv_bytes;
   mi.pCode = spv;
@@ -515,6 +582,7 @@ bool Gpu::compile(const Pipeline& p) {
   ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
               VK_SHADER_STAGE_COMPUTE_BIT, p.mod, "main", block ? &spec : nullptr};
   ci.layout = p.layout;
+  NoteStep("pipeline", p.code_hash, p.code_bytes);
   if (vkCreateComputePipelines(dev_, pcache_, 1, &ci, nullptr, &p.pipe) != VK_SUCCESS || !p.pipe) {
     p.pipe = VK_NULL_HANDLE;
     ++failed_pipelines;
@@ -591,6 +659,9 @@ std::string Gpu::profileReport() const {
 }
 
 void Gpu::begin() {
+  if (hung_) return;   // the command buffer still belongs to the hung submission
+  since_cut_ = 0;
+  sent_.clear();
   record_start_ms_ = NowMs();
   vkResetCommandBuffer(cmd_, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -604,6 +675,7 @@ void Gpu::begin() {
 }
 
 void Gpu::barrier() {
+  if (hung_) return;
   VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
   mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
@@ -615,6 +687,7 @@ void Gpu::barrier() {
 
 void Gpu::dispatch(const Pipeline& p, VkDescriptorSet s, const void* push, uint32_t gx, uint32_t gy,
                    uint32_t gz) {
+  if (hung_) return;
   if (!p.pipe) {
     Timed timer{stats_.pipeline_ms};
     if (!compile(p)) { bad_pipe_ = true; return; }   // submit() then reports the failure
@@ -632,6 +705,7 @@ void Gpu::dispatch(const Pipeline& p, VkDescriptorSet s, const void* push, uint3
   barrier();
   ++ndispatch_;
   ++stats_.dispatches;
+  if (watch_) sent_.push_back(p.code_hash);
   // LKRL_PROF_WALL=1 (with profile(true)): one submission per dispatch, wall time in place of timestamps (drivers without them)
   static const bool wall = std::getenv("LKRL_PROF_WALL") != nullptr;
   if (wall && prof) {
@@ -640,10 +714,17 @@ void Gpu::dispatch(const Pipeline& p, VkDescriptorSet s, const void* push, uint3
     const double dt = NowMs() - t0;
     for (auto& e : prof_) if (e.first == &p) { e.second += dt; break; }
     begin();
+  } else if (cut_ > 0 && ++since_cut_ >= cut_) {
+    const double t0 = NowMs();
+    if (!submit() && !bad_pipe_) cut_failed_ = true;   // the caller's next submit() reports it
+    const double ms = NowMs() - t0;
+    if (ms > 100) cut_ = std::max(1, cut_ / 2); else if (ms < 30) cut_ = std::min(cut_max_, cut_ * 2);
+    begin();
   }
 }
 
 void Gpu::copy(const Buffer& src, const Buffer& dst, size_t bytes) {
+  if (hung_) return;
   ++stats_.copies;
   VkBufferCopy r{0, 0, bytes};
   vkCmdCopyBuffer(cmd_, src.buf, dst.buf, 1, &r);
@@ -651,12 +732,18 @@ void Gpu::copy(const Buffer& src, const Buffer& dst, size_t bytes) {
 }
 
 void Gpu::fill(const Buffer& dst, uint32_t value) {
+  if (hung_) return;
   vkCmdFillBuffer(cmd_, dst.buf, 0, VK_WHOLE_SIZE, value);
   barrier();
 }
 
 bool Gpu::submit() {
   if (hung_) { if (recording_) { vkEndCommandBuffer(cmd_); recording_ = false; } last_error = 1000 + int(VK_TIMEOUT); return false; }
+  if (cut_failed_) {   // part of this work was already lost
+    if (recording_) { vkEndCommandBuffer(cmd_); recording_ = false; }
+    cut_failed_ = false;
+    return false;
+  }
   if (!recording_) return true;
   // Host writes before submit are visible (coherent memory + submit is a
   // host->device domain operation); add the device->host barrier for reads.
@@ -688,9 +775,11 @@ bool Gpu::submit() {
   // forever (LK-R 160 s+ with no progress, every later merge queued behind it). One submission normally takes
   // milliseconds; past kHangMs the device counts as hung: submit fails, the merge errors out, and nothing waits on
   // or frees this device again (free / destroy / ~Gpu leak instead of blocking in the driver).
-  static const double kHangMs = std::getenv("LKRL_HANG_MS") ? std::atof(std::getenv("LKRL_HANG_MS")) : 20000.0;
+  static const double kHangMs = std::getenv("LKRL_HANG_MS") ? std::atof(std::getenv("LKRL_HANG_MS")) : 0.0;
+  const double limit = kHangMs > 0 ? kHangMs : watch_ ? 12000.0 : 20000.0;   // the old Adreno driver resets the GPU after 10 s
   VkResult rw = VK_TIMEOUT;
-  while (rw == VK_TIMEOUT && NowMs() - t_wait < kHangMs) rw = vkWaitForFences(dev_, 1, &fence_, VK_TRUE, 1000000000ULL);
+  if (watch_) rw = WatchFence(dev_, fence_, limit);
+  else while (rw == VK_TIMEOUT && NowMs() - t_wait < limit) rw = vkWaitForFences(dev_, 1, &fence_, VK_TRUE, 1000000000ULL);
   stats_.wait_ms += NowMs() - t_wait;
   if (rw == VK_TIMEOUT || rw == VK_ERROR_DEVICE_LOST) {
     hung_ = true;
@@ -699,6 +788,10 @@ bool Gpu::submit() {
 #ifdef __ANDROID__
     __android_log_print(ANDROID_LOG_ERROR, "RawLensLkr", "gpu: submission %s after %.0f ms; device abandoned",
                         rw == VK_TIMEOUT ? "hung" : "lost", NowMs() - t_wait);
+    std::string names;   // what the hung submission ran, by SPIR-V hash (as in SetStepFile's file)
+    char h[12];
+    for (uint32_t v : sent_) { std::snprintf(h, sizeof(h), " %08x", v); names += h; }
+    if (!names.empty()) __android_log_print(ANDROID_LOG_ERROR, "RawLensLkr", "gpu: shaders in it:%.900s", names.c_str());
 #endif
   }
   if (rw != VK_SUCCESS) last_error = 1000 + int(rw);

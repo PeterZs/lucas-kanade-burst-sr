@@ -50,6 +50,7 @@ struct Pipeline {
   uint32_t push = 0;
   uint32_t sampled = 0, stored = 0;   // bit i: binding i is a sampled / a storage image
   bool lazy = false;
+  uint32_t code_hash = 0, code_bytes = 0;   // names the shader in Gpu::SetStepFile's file
   bool made() const { return pipe != VK_NULL_HANDLE || lazy; }   // usable (compiled, or will be on first use)
 };
 
@@ -70,13 +71,19 @@ class Gpu {
   bool hung() const { return hung_; }
   // unet_conv's 2 x 2 form unsafe here (the solver uses UNET_SAFE): Qualcomm driver < 0700 (Zenfone 9 0615 hung), or a
   // hang this driver had before (RecordVulkanNetHang).
-  bool storage16() const { return storage16_; }   // half floats in storage buffers
+  bool storage16() const { return storage16_; }   // half floats in storage buffers, and the driver gets them right
+  // Building v2q_flk crashes this driver's compiler inside vkCreateComputePipelines: vivo X300 Pro, Mali-G1-Ultra MC12, Android 17,
+  // 2026-12-27 (libGLES_mali.so, cmpbe_v2_compile_multiple_shaders). Arm's offline compiler for the Mali G1 accepts it.
+  bool fineAlignUnsafe() const { return fine_align_unsafe_; }
   bool vkNetUnsafe() const { return vk_net_unsafe_ || HangCount() > 0; }
   // GPU hangs seen in this process (any Gpu; the JNI merge retries once on a fresh device after one).
   static int HangCount();   // a submission timed out or the device was lost (submit)
   // Compiled pipelines are shared by every Gpu of the process; with a file they also survive it
   // (the app passes one in its code cache directory). Call before creating a Gpu.
   static void SetPipelineCacheFile(const std::string& path);
+  // While set, the file names the step the driver works on (device, or one shader: count, SPIR-V hash and size). After a crash
+  // inside the driver it tells which shader did it. Empty path: stop and remove the file.
+  static void SetStepFile(const std::string& path);
   std::string info() const;
 
   // host_read: the CPU reads this buffer (prior input, results): prefer a
@@ -137,6 +144,11 @@ class Gpu {
   bool hung_ = false;
   bool vk_net_unsafe_ = false;
   bool storage16_ = false;
+  bool fine_align_unsafe_ = false;
+  int cut_ = 0, cut_max_ = 64, since_cut_ = 0;   // old Adreno drivers: submit after this many dispatches (0 = never), following their time
+  bool cut_failed_ = false;
+  bool watch_ = false;                           // wait through WatchFence, and keep the hashes of what was sent
+  std::vector<uint32_t> sent_;
   uint32_t vendor_ = 0, driver_ = 0;
   VkDevice dev_ = VK_NULL_HANDLE;
   VkPhysicalDevice phys_ = VK_NULL_HANDLE;

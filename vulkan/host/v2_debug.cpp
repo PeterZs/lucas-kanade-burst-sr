@@ -84,7 +84,7 @@ void LogResidual(const TileState& t) {
   if (q.size() > 100) { std::sort(q.begin(), q.end()); V2LOG("residual / noise: 10 %% %.3f 25 %% %.3f 50 %% %.3f 75 %% %.3f (pure noise .016 .10 .455 1.32) a %.6f b %.7f\n", q[q.size() / 10], q[q.size() / 4], q[q.size() / 2], q[q.size() * 3 / 4], t.noise_a, t.noise_b); }
 }
 
-bool AdjointTest(TileState& t_, const MotionField& motion) {
+bool AdjointTest(TileState& t_, const MotionField& motion, bool wide_model) {
   lkrl::Gpu& g = t_.gpu;
   const int h = t_.h, w = t_.w, s = t_.s, K = t_.K, H = t_.H, W = t_.W;
   const size_t HW = size_t(H) * W;
@@ -101,6 +101,15 @@ bool AdjointTest(TileState& t_, const MotionField& motion) {
     const float* c = cc + ((size_t(k) * ny + i / 8) * nx + j / 8) * 8;
     const int ch = g.cfaShift() ? -1 : ((i & 1) == (j & 1) ? ((i & 1) ? 2 : 0) : 1);
     if (ch < 0) { g.free(hd); g.free(hw); g.begin(); return true; }
+    if (wide_model) {   // v2q_fwd.glsl WIDE
+      const double vx = j + 0.5 - (j / 8 * 8 + 4), vy = i + 0.5 - (i / 8 * 8 + 4);
+      const double qx = s * (c[0] + c[2] * vx + c[4] * vy + c[6] * vx * vy) - 0.5, qy = s * (c[1] + c[3] * vx + c[5] * vy + c[7] * vx * vy) - 0.5;
+      const int x0 = int(std::floor(qx)) - 1, y0 = int(std::floor(qy)) - 1;
+      if (x0 < 0 || y0 < 0 || x0 + 3 >= W || y0 + 3 >= H) continue;
+      auto spline = [](double d) { d = std::abs(d); const double a = std::max(2 - d, 0.0), b = std::max(1 - d, 0.0); return (a * a * a - 4 * b * b * b) / 6; };
+      for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) t[ch * HW + size_t(y0 + y) * W + x0 + x] += wv * spline(qx - x0 - x) * spline(qy - y0 - y);
+      continue;
+    }
     for (int o = 0; o < s * s; ++o) {
       const double vx = j + ((o % s) + 0.5) / s - (j / 8 * 8 + 4), vy = i + ((o / s) + 0.5) / s - (i / 8 * 8 + 4);
       const double qx = s * (c[0] + c[2] * vx + c[4] * vy + c[6] * vx * vy) - 0.5, qy = s * (c[1] + c[3] * vx + c[5] * vy + c[7] * vx * vy) - 0.5;
@@ -112,7 +121,21 @@ bool AdjointTest(TileState& t_, const MotionField& motion) {
       p[W] += wv * (1 - fx) * fy / (s * s); p[W + 1] += wv * fx * fy / (s * s);
     }
   }
+  if (wide_model) {   // v2q_wide.comp
+    const double side = t_.opt.blur;
+    std::vector<double> b(HW);
+    for (int c = 0; c < 3; ++c) {
+      double* p = &t[c * HW];
+      for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) b[size_t(y) * W + x] = (1 - 2 * side) * p[size_t(y) * W + x] + side * (p[size_t(y) * W + std::max(x - 1, 0)] + p[size_t(y) * W + std::min(x + 1, W - 1)]);
+      for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) p[size_t(y) * W + x] = (1 - 2 * side) * b[size_t(y) * W + x] + side * (b[size_t(std::max(y - 1, 0)) * W + x] + b[size_t(std::min(y + 1, H - 1)) * W + x]);
+    }
+  }
   std::vector<float> dd(3 * HW);
+  if (t_.half) {   // the sums are half floats (HR4 in v2q_common.glsl)
+    const __fp16* half = hd.as<__fp16>();
+    std::vector<float> v(half, half + 3 * HW);
+    std::memcpy(hd.map, v.data(), 3 * HW * 4);
+  }
   t_.ReadImage(hd, dd.data());
   double e2 = 0, s2 = 0, sd = 0, st = 0, mx = 0; size_t big = 0;
   for (size_t i = 0; i < 3 * HW; ++i) { const double e = dd[i] - t[i]; e2 += e * e; s2 += t[i] * t[i]; sd += dd[i]; st += t[i]; mx = std::max(mx, std::abs(e)); big += std::abs(e) > 0.02; }

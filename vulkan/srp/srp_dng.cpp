@@ -13,10 +13,12 @@
 
 namespace srp {
 
-DngStatus DngWriteLinearRgb16(const char* path, uint32_t width,
-                              uint32_t height, const float* rgb,
-                              const DngField* fields, size_t field_count,
-                              const DngColorMeta* color, std::string* error) {
+namespace {
+
+DngStatus WriteLinearRgb(bool as_float, const char* path, uint32_t width,
+                         uint32_t height, const float* rgb,
+                         const DngField* fields, size_t field_count,
+                         const DngColorMeta* color, std::string* error) {
   auto fail = [&](DngStatus status, const char* message) {
     if (error != nullptr) *error = message;
     return status;
@@ -78,12 +80,18 @@ DngStatus DngWriteLinearRgb16(const char* path, uint32_t width,
   // keeps excursions down to -kDngBlack / (65535 - kDngBlack) = -6.7 % of white
   // so raw editors average the noise unbiased after subtracting the black.
   constexpr float kScale = 65535.0f - static_cast<float>(kDngBlack);
-  std::vector<uint16_t> u16(static_cast<size_t>(count) * 3);
+  std::vector<uint16_t> u16(as_float ? 0 : static_cast<size_t>(count) * 3);
   for (size_t i = 0; i < u16.size(); ++i) {
     const float x = rgb[i];
     float v = static_cast<float>(kDngBlack) + (std::isnan(x) ? 0.0f : x) * kScale;
     v = std::min(std::max(v, 0.0f), 65535.0f);
     u16[i] = static_cast<uint16_t>(std::lround(v));
+  }
+
+  std::vector<float> f32;
+  if (as_float) {
+    f32.assign(rgb, rgb + static_cast<size_t>(count) * 3);
+    for (float& v : f32) if (!std::isfinite(v)) v = 0.0f;
   }
 
   tinydng_error ctx_error{};
@@ -99,9 +107,9 @@ DngStatus DngWriteLinearRgb16(const char* path, uint32_t width,
   // and the camera profile (`color`, else identity matrix + neutral white
   // under D65 describing uncalibrated camera-native RGB).
   tinydng_raw_info raw{};
-  raw.black_level[0] = raw.black_level[1] = raw.black_level[2] = kDngBlack;
+  raw.black_level[0] = raw.black_level[1] = raw.black_level[2] = as_float ? 0 : kDngBlack;
   raw.black_level_present = 1;
-  raw.white_level[0] = 65535;
+  raw.white_level[0] = as_float ? 1 : 65535;
   raw.white_level_present = 1;
   if (color != nullptr && color->has_color_matrix1) {
     for (int i = 0; i < 9; ++i) raw.color_matrix1[i] = color->color_matrix1[i];
@@ -124,11 +132,12 @@ DngStatus DngWriteLinearRgb16(const char* path, uint32_t width,
   image.width = width;
   image.height = height;
   image.samples_per_pixel = 3;
-  image.bits_per_sample = 16;
-  image.sample_format = 0;  // UINT
+  image.bits_per_sample = as_float ? 32 : 16;
+  image.sample_format = as_float ? 3 : 0;  // IEEE float : UINT
   image.photometric = 34892;  // DNG LinearRaw: camera-linear RGB, not rendered RGB
-  image.data = reinterpret_cast<const uint8_t*>(u16.data());
-  image.data_size = u16.size() * sizeof(uint16_t);
+  image.data = as_float ? reinterpret_cast<const uint8_t*>(f32.data())
+                        : reinterpret_cast<const uint8_t*>(u16.data());
+  image.data_size = as_float ? f32.size() * sizeof(float) : u16.size() * sizeof(uint16_t);
   image.raw = &raw;
   image.fields = tags.empty() ? nullptr : tags.data();
   image.field_count = tags.size();
@@ -148,6 +157,22 @@ DngStatus DngWriteLinearRgb16(const char* path, uint32_t width,
     return fail(DngStatus::kIoFailed, "srp_dng: tinydng_write_file failed");
   }
   return DngStatus::kOk;
+}
+
+}  // namespace
+
+DngStatus DngWriteLinearRgb16(const char* path, uint32_t width,
+                              uint32_t height, const float* rgb,
+                              const DngField* fields, size_t field_count,
+                              const DngColorMeta* color, std::string* error) {
+  return WriteLinearRgb(false, path, width, height, rgb, fields, field_count, color, error);
+}
+
+DngStatus DngWriteLinearRgbFloat(const char* path, uint32_t width,
+                                 uint32_t height, const float* rgb,
+                                 const DngField* fields, size_t field_count,
+                                 const DngColorMeta* color, std::string* error) {
+  return WriteLinearRgb(true, path, width, height, rgb, fields, field_count, color, error);
 }
 
 namespace {

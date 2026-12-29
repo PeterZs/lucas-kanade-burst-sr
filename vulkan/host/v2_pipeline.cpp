@@ -117,6 +117,7 @@ void Pipeline::Setup(const lkrl::TileSolveArgs& a, std::vector<float>* out, std:
   t.spread = t.opt.spread && !t.paper && part(2);
   t.output_passes = part(1) ? t.opt.output_passes : 0;
   t.keep_image = !t.opt.grain.empty() && part(16) && !t.paper && !(cfg.top_cut && t.s == 2);
+  motion.reach = camera.Wide() ? 1.5f : 1.0f;
   robust_start = t.paper ? 0 : cfg.robust_start;
   seed_average.has_reference = false;
   // the reference view: brackets in v2 units (clip marks of Lite's tile would read as signal 14x white)
@@ -161,7 +162,7 @@ bool Pipeline::Solve() {
       t.gpu.copy(t.image, t.previous, t.ImageBytes()); image_step.SmoothedChanged();
     }
   }
-  if (t.cfg.adjoint_test && !AdjointTest(t, motion)) return false;
+  if (t.cfg.adjoint_test && !AdjointTest(t, motion, camera.Wide())) return false;
   if (t.keep_image) {   // before the output passes use it as scratch
     if (!t.image_copy.ready()) t.image_copy.Alloc(t.gpu, t.ImageBytes(), true);
     t.gpu.copy(t.image, t.image_copy, t.ImageBytes());

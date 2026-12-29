@@ -73,10 +73,34 @@ vec2 forwardRange(Cell g, int i, int j, out bool ok) {
 #if S == 2 && defined(TEXZ) && !defined(BOXAT)
 #define BOXAT
 // The sample's place in the image of 2 x 2 means (v2q_toimg.comp): first tap and fraction; the same limits as boxAt
+#ifdef WIDE
+// 2x camera model with an even blur (LKRV2_BLUR, 2026-12-28): a cubic B-spline over 4 x 4 px of the slightly blurred image. The mean of four
+// bilinear reads blurs by a different amount at every sub-pixel position, and the solve took that for detail: held-out raw frames fit
+// 1 .. 15 % better this way on 7 of 8 scenes and the same on the last. p = first tap, f = place between taps 1 and 2.
+bool meanAt(vec2 q, out ivec2 p, out vec2 f) {
+  vec2 g = q - 0.5, fl = floor(g);
+  p = ivec2(fl) - 1; f = g - fl;
+  return p.x >= 0 && p.y >= 0 && p.x + 3 < WW && p.y + 3 < HH;
+}
+vec4 splineW(float t) { float u = 1.0 - t; return vec4(u * u * u, (3.0 * t - 6.0) * t * t + 4.0, (3.0 * u - 6.0) * u * u + 4.0, t * t * t) / 6.0; }
+vec4 splineD(float t) { float u = 1.0 - t; return 0.5 * vec4(-u * u, (3.0 * t - 4.0) * t, (4.0 - 3.0 * u) * u, t * t); }
+#else
 bool meanAt(vec2 q, out ivec2 p, out vec2 f) {
   vec2 g = q - 1.0, fl = floor(g);
   p = ivec2(fl); f = g - fl;
   return p.x >= 0 && p.y >= 0 && p.x + 2 < WW && p.y + 2 < HH;
+}
+#endif
+vec3 meanGrad(int c, ivec2 p, vec2 f) {   // value, d/dqx, d/dqy at meanAt's place
+#ifdef WIDE
+  vec4 a = tapsAt(c, p), b = tapsAt(c, p + ivec2(2, 0)), e = tapsAt(c, p + ivec2(0, 2)), g = tapsAt(c, p + ivec2(2, 2));
+  vec4 kx = splineW(f.x), ky = splineW(f.y), gx = splineD(f.x), gy = splineD(f.y);
+  vec4 rv = vec4(dot(a.xy, kx.xy) + dot(b.xy, kx.zw), dot(a.zw, kx.xy) + dot(b.zw, kx.zw), dot(e.xy, kx.xy) + dot(g.xy, kx.zw), dot(e.zw, kx.xy) + dot(g.zw, kx.zw));
+  vec4 rx = vec4(dot(a.xy, gx.xy) + dot(b.xy, gx.zw), dot(a.zw, gx.xy) + dot(b.zw, gx.zw), dot(e.xy, gx.xy) + dot(g.xy, gx.zw), dot(e.zw, gx.xy) + dot(g.zw, gx.zw));
+  return vec3(dot(rv, ky), dot(rx, ky), dot(rv, gy));
+#else
+  return bilGrad(tapsAt(c, p), f);
+#endif
 }
 #endif
 #if S == 2 && defined(HF) && !defined(BOXAT)
@@ -99,7 +123,14 @@ float forward(Cell g, int i, int j, out bool ok) {
 #if S == 2 && defined(TEXZ)
   ivec2 p; vec2 f;
   ok = meanAt(warp(g, vec2(j, i) + 0.5), p, f);
+#ifdef WIDE
+  if (!ok) return 0.0;
+  vec4 kx = splineW(f.x), ky = splineW(f.y);
+  return dot(tapsAt(c, p), kx.xyxy * ky.xxyy) + dot(tapsAt(c, p + ivec2(2, 0)), kx.zwzw * ky.xxyy) +
+         dot(tapsAt(c, p + ivec2(0, 2)), kx.xyxy * ky.zzww) + dot(tapsAt(c, p + ivec2(2, 2)), kx.zwzw * ky.zzww);
+#else
   return ok ? bil(tapsAt(c, p), f) : 0.0;
+#endif
 #elif S == 2 && defined(HF)
   ivec2 b; mediump vec4 kx, ky;
   ok = boxAt(warp(g, vec2(j, i) + 0.5), b, kx, ky);

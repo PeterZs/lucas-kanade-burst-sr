@@ -21,6 +21,7 @@ class SeedAverage : public Node {
   CameraModel& camera_;
   MotionField& motion_;
   Pass weigh_, average_, mean_, mean_coverage_;
+  std::unique_ptr<Pass> weigh_wide_;   // CameraModel::Wide
   std::unique_ptr<Pass> weigh_means_, weigh_block_;   // CameraModel::MeanForm
   GpuBuffer coverage_mean_, image_mean_;
 };

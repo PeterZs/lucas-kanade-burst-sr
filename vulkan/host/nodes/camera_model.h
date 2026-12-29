@@ -23,6 +23,7 @@ class MotionField {
   std::vector<float> fine;
   GpuBuffer landing;                       // 2x: which cells' samples reach an output block (v2q_gatherv.comp)
   size_t torn_blocks = 0, shift_blocks = 0;
+  float reach = 1.0f;                      // how far a sample's sub-samples spread, HR px (CameraModel::Wide: 1.5)
   int version = 0;                         // counts Build(): what was made from the old motion is stale
 
  private:
@@ -63,6 +64,16 @@ class CameraModel {
   // 2x with half-float samples: the forward passes read an image of 2 x 2 means (v2q_toimg.comp)
   bool MeanForm() const { return t_.s == 2 && t_.half && t_.w % 4 == 0 && t_.h % 2 == 0; }
 
+  // 2x: samples read a cubic B-spline of the slightly blurred image instead of the mean of four bilinear reads (LKRV2_BLUR, v2q_fwd.glsl
+  // WIDE). All passes that read an image or sum back to it change together, so it needs the texture form and a plain Bayer grid.
+  bool Wide() { return t_.opt.blur >= 0 && Bayer2x() && MeanForm() && t_.spread && Textured(); }
+  // The variant of a texture pass that fits the blur model; made on first use
+  const Pass& Reader(std::unique_ptr<Pass>& plain, std::unique_ptr<Pass>& wide, const char* node, const char* shader, const char* wide_shader, int bindings, uint32_t sampled) {
+    std::unique_ptr<Pass>& p = Wide() ? wide : plain;
+    if (!p) p = std::make_unique<Pass>(t_, node, Wide() ? wide_shader : shader, bindings, 48, 0, sampled);
+    return *p;
+  }
+
   bool residual_ready = false;             // weighted_residual fits the current image, motion and weights (the weight passes write it)
   bool gathered_ready = false;             // so does Gathered()
 
@@ -77,6 +88,9 @@ class CameraModel {
   MotionField& motion_;
   Pass data0_, datav0_, gather_, gather2_, gatherv_, gatherv2_, gatherw_, gatherw2_, pos_, posq_;
   std::unique_ptr<Pass> to_image_, datav0t_;   // Textured()
+  void Blur(const lkrl::Buffer& in, lkrl::Buffer& out);   // v2q_wide.comp
+  std::unique_ptr<Pass> to_blurred_, datav0tw_, blur_, gather_wide_, gather_wide2_;   // Wide()
+  GpuBuffer sum_, sum2_;                   // before Blur
   std::unique_ptr<Pass> gather_tall_;           // 2x: 4 x 4 pixels per thread
   int textured_ = -1;
   std::unique_ptr<Pass> gather1_, gather1d_;   // 1x: 4 x 2 pixels per thread, Bayer only

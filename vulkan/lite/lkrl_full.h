@@ -54,6 +54,9 @@ struct FullParams {
   // bins = its confidence), e.g. with the app's learned per-device model.
   // Returns false to keep the fit. Empty = burst fit only (desktop).
   std::function<bool(float* a, float* b, int bins)> noise_refine;
+  // Optional, exposure brackets: rebuilds what is blown at `clip` in the finished picture (the app's highlight network). Called on the
+  // merge's own thread: before the short frames go in, where they cannot be used, and after, where even the shortest one is blown.
+  std::function<bool(float* rgb, int w, int h, float clip)> rebuild_highlights;
   int workers = 3;
   // Cap on the summed per-worker solver buffers (MB, estimated from K, tile and s); 0 = no cap.
   // Each worker holds its own buffers, so large bursts drop to fewer workers instead of running out of memory.
@@ -145,6 +148,8 @@ struct FullStats {
   // variance, usable share of the sample (0..1), signed residual / expected noise sigma.
   std::vector<float> holdout;
   int holdout_w = 0, holdout_h = 0;
+  double ms_highlights = 0;      // exposure bracket: the short frames (lkrl_bracket.cpp)
+  std::string highlights;        // what they did, for the log
 };
 
 // cfa: LibRaw codes of the 2x2 cell, row-major (0=R, 1=G, 2=B).
@@ -161,5 +166,10 @@ bool MergeFull(Gpu* gpu, const std::vector<RawFrame>& frames, int W, int H, cons
                const float black[4], float white, const std::array<float, 3>& wb, const FullParams& prm,
                const PriorFactory& make_prior, std::vector<float>* rgb_out, int* out_w, int* out_h,
                FullStats* st, std::string* err);
+// The merge itself, all frames in one solve. MergeFull (lkrl_bracket.cpp) first sets the short frames of an exposure bracket aside.
+bool MergeFrames(Gpu* gpu, const std::vector<RawFrame>& frames, int W, int H, const int cfa[4],
+                 const float black[4], float white, const std::array<float, 3>& wb, const FullParams& prm,
+                 const PriorFactory& make_prior, std::vector<float>* rgb_out, int* out_w, int* out_h,
+                 FullStats* st, std::string* err);
 
 }  // namespace lkrl

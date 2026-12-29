@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 RawLens contributors
 // SPDX-License-Identifier: Apache-2.0
+#include "../v2_log.h"
 #include "post_chain.h"
 
 #include <algorithm>
@@ -143,14 +144,19 @@ bool PostChain::Good(const TileState& t) const {
   double s[16] = {};
   for (int i = 0, m = Groups(t.W, 16) * Groups(t.H, 16); i < m; ++i) for (int k = 0; k < 16; ++k) s[k] += v[16 * i + k];
   const double *solved = s, *raw = s + 4, *before = s + 8, *after = s + 12;
-  if (raw[3] > 0 || after[3] > 0) return false;
+  const auto bad = [&](const char* what) {
+    V2LOG("lkr-v2: tile check: %s; solved %.4g %.4g %.4g / %.4g, raw %.4g %.4g %.4g bad %.4g, before the look %.4g %.4g %.4g / %.4g, after %.4g %.4g %.4g bad %.4g\n", what,
+          s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]);
+    return false;
+  };
+  if (raw[3] > 0 || after[3] > 0) return bad("bad values");
   for (int k = 0; k < 3; ++k) {
     if (solved[3] > 0) {   // finish/colour_check.cpp
       const double a = solved[k] / solved[3], b = raw[k] / solved[3];
-      if (!std::isfinite(a) || (b >= 0.002 * t.prm->clip && (a > 3.0 * b || a < b / 3.0))) return false;
+      if (!std::isfinite(a) || (b >= 0.002 * t.prm->clip && (a > 3.0 * b || a < b / 3.0))) return bad("colour");
     }
     const double m = std::max(1.0, before[3]);
-    if (fin::LookBroke(before[k] / m, after[k] / m)) return false;
+    if (fin::LookBroke(before[k] / m, after[k] / m)) return bad("look");
   }
   return true;
 }

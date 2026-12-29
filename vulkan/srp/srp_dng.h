@@ -58,6 +58,13 @@ DngStatus DngWriteLinearRgb16(const char* path, uint32_t width,
                               const DngField* fields, size_t field_count,
                               const DngColorMeta* color, std::string* error);
 
+// The same file with the samples as they are, 32-bit float (SampleFormat 3), BlackLevel 0, WhiteLevel 1. For exposure brackets:
+// divided by a white of 200 or more, the normal part of the photo would keep a handful of 16-bit steps.
+DngStatus DngWriteLinearRgbFloat(const char* path, uint32_t width,
+                                 uint32_t height, const float* rgb,
+                                 const DngField* fields, size_t field_count,
+                                 const DngColorMeta* color, std::string* error);
+
 // Raw CFA reader (same TinyDNG v3 sources as the writer, so desktop and
 // Android ingest byte-identical rasters). Opens `path` through tinydng,
 // selects image 0, and decodes the full frame (or one even-aligned

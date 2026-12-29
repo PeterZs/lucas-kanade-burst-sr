@@ -48,7 +48,7 @@ The result is `merged_1x.dng` or `merged_2x.dng`: linear RGB, for any RAW editor
 | `--name NAME` | output file name |
 
 16 frames of 12.5 MP on an 8 GB Apple M1 take about 8 s at 1x and 17 s at 2x, reading and writing files included, and about 1.1 GB of
-memory. If the exposures in a burst differ, it is merged as an exposure bracket (HDR).
+memory. If the exposures in a burst differ, it is merged as an exposure bracket (HDR), see below.
 
 ## Python version
 
@@ -70,6 +70,17 @@ python python/preview.py output/merged_2x.dng merged_2x.png                 # a 
    people and leaves leave no ghosts. Where hardly a frame is left, the reference frame takes over.
 6. **Finish**: checker pattern and noise removal per detail size, then a little contrast for detail that is above the noise.
 
+### Exposure brackets (HDR)
+
+The frames with the normal exposure are merged as above. The darker frames are used only near blown spots, such as lamps and windows
+(`vulkan/lite/lkrl_bracket.cpp`): each is aligned part by part, because a lamp moves against its background when you walk, checked against
+the merge and blended in softly. A lamp that flickers is matched in brightness, and what the merge shows bright is never made darker, which
+would leave dark teeth along the edges. A burst with equal exposures is not touched by any of this.
+
+The DNG is 32-bit float for these bursts. It stores the light above normal white and says so with `BaselineExposure`; pull the highlights down in the RAW editor to see it.
+The frames need at least 1/3 EV between them; -3 and -6 EV beside the normal exposure work well. RawLens also runs a highlight network
+here, for spots that are blown in every frame. That network is not part of this repo.
+
 ## Files
 
 | Path | What |
@@ -81,7 +92,7 @@ python python/preview.py output/merged_2x.dng merged_2x.png                 # a 
 | `vulkan/host/v2_pipeline.cpp` | the order of the steps in the fast version |
 | `vulkan/host/nodes/`, `vulkan/shaders/` | one step per file, and its shaders |
 | `vulkan/host/finish/` | last clean-up on the CPU; `nodes/post_chain` does the same on the GPU, this is what it falls back to |
-| `vulkan/lite/` | the front end: noise, alignment, tiles, blending |
+| `vulkan/lite/` | the front end: noise, alignment, tiles, blending, exposure brackets |
 | `models/` | the demosaic network and step sizes |
 
 ## Tests
